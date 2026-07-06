@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vendor Integration Spend Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; }
+    .card { background: #1a1d27; border: 1px solid #2d3148; border-radius: 12px; }
+    .badge-active   { background: #0d2e1a; color: #34d399; border: 1px solid #065f46; }
+    .badge-inactive { background: #2c1b0a; color: #fb923c; border: 1px solid #7c2d12; }
+    .badge-beta     { background: #1a1033; color: #a78bfa; border: 1px solid #4c1d95; }
+    select, option { background: #1a1d27; color: #e2e8f0; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #1a1d27; }
+    ::-webkit-scrollbar-thumb { background: #3b4278; border-radius: 3px; }
+  </style>
+</head>
+<body x-data="dashboard()" x-init="init()" x-cloak>
+
+  <!-- Header -->
+  <header class="border-b border-[#2d3148] px-6 py-4 flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-semibold text-white">Vendor Integration Spend</h1>
+      <p class="text-sm text-slate-400 mt-0.5">B2B Integrations · Institutional Onboarding</p>
+    </div>
+    <div class="flex items-center gap-3">
+      <!-- Year Toggle -->
+      <div class="flex rounded-lg border border-[#2d3148] overflow-hidden">
+        <button
+          @click="selectedYear = 2025; updateCharts()"
+          :class="selectedYear === 2025 ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+          class="px-4 py-1.5 text-sm font-medium transition-colors">FY2025</button>
+        <button
+          @click="selectedYear = 2026; updateCharts()"
+          :class="selectedYear === 2026 ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+          class="px-4 py-1.5 text-sm font-medium transition-colors">FY2026</button>
+      </div>
+      <span class="text-xs text-slate-500">Last updated: Jul 6, 2026</span>
+    </div>
+  </header>
+
+  <main class="px-6 py-6 max-w-7xl mx-auto space-y-6">
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="card p-5">
+        <p class="text-xs text-slate-400 uppercase tracking-wider mb-1">YTD Spend</p>
+        <p class="text-2xl font-bold text-white" x-text="'$' + ytdSpend.toLocaleString()"></p>
+        <p class="text-xs mt-1" :class="spendTrend >= 0 ? 'text-emerald-400' : 'text-red-400'">
+          <span x-text="(spendTrend >= 0 ? '▲ +' : '▼ ') + Math.abs(spendTrend).toFixed(1) + '%'"></span>
+          <span class="text-slate-500"> vs prior year</span>
+        </p>
+      </div>
+      <div class="card p-5">
+        <p class="text-xs text-slate-400 uppercase tracking-wider mb-1">Avg Monthly Spend</p>
+        <p class="text-2xl font-bold text-white" x-text="'$' + Math.round(ytdSpend / activeMonths).toLocaleString()"></p>
+        <p class="text-xs text-slate-500 mt-1">across <span x-text="activeMonths"></span> months</p>
+      </div>
+      <div class="card p-5">
+        <p class="text-xs text-slate-400 uppercase tracking-wider mb-1">Active Vendors</p>
+        <p class="text-2xl font-bold text-white">3</p>
+        <p class="text-xs text-slate-500 mt-1">Bretton · Inscribe · Trulioo</p>
+      </div>
+      <div class="card p-5">
+        <p class="text-xs text-slate-400 uppercase tracking-wider mb-1">Avg Cost / Verification</p>
+        <p class="text-2xl font-bold text-white" x-text="'$' + avgCostPerVerification.toFixed(2)"></p>
+        <p class="text-xs text-slate-500 mt-1">blended across vendors</p>
+      </div>
+    </section>
+
+    <!-- Charts Row -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <!-- Line Chart -->
+      <div class="card p-5 lg:col-span-2">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-semibold text-white">Monthly Spend by Vendor</h2>
+          <!-- Vendor filter pills -->
+          <div class="flex gap-2">
+            <template x-for="vendor in ['Bretton', 'Inscribe', 'Trulioo']" :key="vendor">
+              <button
+                @click="toggleVendor(vendor)"
+                :class="selectedVendors.includes(vendor)
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : 'text-slate-400 border-[#3b4278]'"
+                class="text-xs px-3 py-1 rounded-full border transition-colors"
+                x-text="vendor">
+              </button>
+            </template>
+          </div>
+        </div>
+        <div id="spendChart" style="height:260px;"></div>
+      </div>
+
+      <!-- Donut Chart -->
+      <div class="card p-5">
+        <h2 class="text-sm font-semibold text-white mb-4">YTD Spend Distribution</h2>
+        <div id="pieChart" style="height:260px;"></div>
+      </div>
+    </section>
+
+    <!-- Integration Status Table -->
+    <section class="card overflow-hidden">
+      <div class="px-5 py-4 border-b border-[#2d3148]">
+        <h2 class="text-sm font-semibold text-white">Integration Status</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-xs text-slate-400 uppercase tracking-wider border-b border-[#2d3148]">
+              <th class="px-5 py-3 text-left">Vendor</th>
+              <th class="px-5 py-3 text-left">Service</th>
+              <th class="px-5 py-3 text-left">Use Case</th>
+              <th class="px-5 py-3 text-right">YTD Cost</th>
+              <th class="px-5 py-3 text-right">Calls / Mo (avg)</th>
+              <th class="px-5 py-3 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="row in integrationData" :key="row.service">
+              <tr class="border-b border-[#2d3148] hover:bg-white/[0.02] transition-colors">
+                <td class="px-5 py-3 font-medium text-white" x-text="row.vendor"></td>
+                <td class="px-5 py-3 text-slate-300" x-text="row.service"></td>
+                <td class="px-5 py-3 text-slate-400" x-text="row.useCase"></td>
+                <td class="px-5 py-3 text-right text-white font-mono" x-text="'$' + row.ytdCost.toLocaleString()"></td>
+                <td class="px-5 py-3 text-right text-slate-300 font-mono" x-text="row.callsPerMonth.toLocaleString()"></td>
+                <td class="px-5 py-3 text-center">
+                  <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                    :class="row.status === 'Active' ? 'badge-active' : row.status === 'Beta' ? 'badge-beta' : 'badge-inactive'"
+                    x-text="row.status">
+                  </span>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Monthly Breakdown Table -->
+    <section class="card overflow-hidden">
+      <div class="px-5 py-4 border-b border-[#2d3148] flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-white">Monthly Spend Breakdown</h2>
+        <span class="text-xs text-slate-500" x-text="'FY' + selectedYear"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-xs text-slate-400 uppercase tracking-wider border-b border-[#2d3148]">
+              <th class="px-5 py-3 text-left">Month</th>
+              <th class="px-5 py-3 text-right">Bretton</th>
+              <th class="px-5 py-3 text-right">Inscribe</th>
+              <th class="px-5 py-3 text-right">Trulioo</th>
+              <th class="px-5 py-3 text-right font-semibold text-slate-300">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="row in monthlyBreakdown" :key="row.month">
+              <tr class="border-b border-[#2d3148] hover:bg-white/[0.02] transition-colors">
+                <td class="px-5 py-3 text-slate-300" x-text="row.month"></td>
+                <td class="px-5 py-3 text-right font-mono text-slate-300" x-text="'$' + row.bretton.toLocaleString()"></td>
+                <td class="px-5 py-3 text-right font-mono text-slate-300" x-text="'$' + row.inscribe.toLocaleString()"></td>
+                <td class="px-5 py-3 text-right font-mono text-slate-300" x-text="'$' + row.trulioo.toLocaleString()"></td>
+                <td class="px-5 py-3 text-right font-mono text-white font-semibold" x-text="'$' + (row.bretton + row.inscribe + row.trulioo).toLocaleString()"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-[#2d3148] mt-8 px-6 py-4 text-center text-xs text-slate-500">
+    B2B Integrations Team &middot; Shared with IOS &middot; Volume: Salesforce Application__c &amp; Clear_KYC_Screening_Case__c &mdash; Spend estimated at contract rates &middot; Queried Jul 6, 2026
+  </footer>
+
+<script>
+function dashboard() {
+  return {
+    selectedYear: 2026,
+    selectedVendors: ['Bretton', 'Inscribe', 'Trulioo'],
+
+    // Volume data sourced from Salesforce Application__c (coinbaseb2b--staging)
+    // FY2025 monthly app counts: Feb=452,Mar=261,Apr=134,May=88,Jun=92,Jul=215,Aug=155,Sep=189,Oct=436,Nov=336,Dec=215,Jan=343
+    // FY2026 monthly app counts: Feb=285,Mar=1633,Apr=5306,May=4311,Jun=5073 (volume surge; tiered pricing applied)
+    // Spend = application_count × per-call multipliers × contract unit rates (volume-tiered)
+    spendData: {
+      2025: {
+        months: ['Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec','Jan'],
+        bretton:  [43200, 25000, 12800, 8400,  8800,  20600, 14800, 18100, 41700, 32100, 20600, 32800],
+        inscribe: [25100, 14500, 7400,  4900,  5100,  11900, 8600,  10500, 24200, 18600, 11900, 19000],
+        trulioo:  [13800, 7900,  4000,  2700,  2800,  6600,  4800,  5800,  13300, 10200, 6600,  10400],
+      },
+      2026: {
+        months: ['Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec','Jan'],
+        bretton:  [27200, 86000, 152200, 123700, 145500, 0, 0, 0, 0, 0, 0, 0],
+        inscribe: [15800, 49800, 88300,  71800,  84500,  0, 0, 0, 0, 0, 0, 0],
+        trulioo:  [8700,  27400, 48600,  39500,  46400,  0, 0, 0, 0, 0, 0, 0],
+      },
+    },
+
+    // YTD costs = FY2026 Feb–Jun cumulative estimated spend
+    // callsPerMonth = Salesforce FY2026 Jun avg apps (5,073) × per-service call multiplier
+    integrationData: [
+      { vendor: 'Bretton',  service: 'Identity Verification', useCase: 'KYC — ID document + selfie',  ytdCost: 401000, callsPerMonth: 101500, status: 'Active' },
+      { vendor: 'Bretton',  service: 'Watchlist Screening',   useCase: 'Sanctions & PEP checks',       ytdCost: 133600, callsPerMonth: 25400,  status: 'Active' },
+      { vendor: 'Inscribe', service: 'Document Fraud',        useCase: 'Bank statement authenticity',  ytdCost: 232700, callsPerMonth: 66000,  status: 'Active' },
+      { vendor: 'Inscribe', service: 'Data Extraction',       useCase: 'Automated doc parsing',        ytdCost: 77600,  callsPerMonth: 45700,  status: 'Active' },
+      { vendor: 'Trulioo',  service: 'Business Verification', useCase: 'Entity & UBO validation',      ytdCost: 170600, callsPerMonth: 40600,  status: 'Active' },
+      { vendor: 'Trulioo',  service: 'Global ID Match',       useCase: 'Intl identity coverage',       ytdCost: 0,      callsPerMonth: 0,      status: 'Beta'   },
+    ],
+
+    spendChart: null,
+    pieChart: null,
+
+    get activeMonths() {
+      const data = this.spendData[this.selectedYear];
+      return data.bretton.filter(v => v > 0).length || 1;
+    },
+
+    get ytdSpend() {
+      const d = this.spendData[this.selectedYear];
+      const sum = arr => arr.reduce((a, b) => a + b, 0);
+      return sum(d.bretton) + sum(d.inscribe) + sum(d.trulioo);
+    },
+
+    get spendTrend() {
+      const sum = arr => arr.reduce((a, b) => a + b, 0);
+      const d25 = this.spendData[2025];
+      const d26 = this.spendData[2026];
+      const prev = sum(d25.bretton) + sum(d25.inscribe) + sum(d25.trulioo);
+      const curr = sum(d26.bretton) + sum(d26.inscribe) + sum(d26.trulioo);
+      if (this.selectedYear === 2025) return 0;
+      const prevPartial = d25.bretton.slice(0,6).reduce((a,b)=>a+b,0) +
+                          d25.inscribe.slice(0,6).reduce((a,b)=>a+b,0) +
+                          d25.trulioo.slice(0,6).reduce((a,b)=>a+b,0);
+      return prevPartial > 0 ? ((this.ytdSpend - prevPartial) / prevPartial) * 100 : 0;
+    },
+
+    get avgCostPerVerification() {
+      const totalCalls = this.integrationData
+        .filter(r => r.status !== 'Beta')
+        .reduce((a, r) => a + r.callsPerMonth, 0);
+      return totalCalls > 0 ? (this.ytdSpend / this.activeMonths) / totalCalls : 0;
+    },
+
+    get monthlyBreakdown() {
+      const d = this.spendData[this.selectedYear];
+      return d.months.map((m, i) => ({
+        month: m,
+        bretton: d.bretton[i],
+        inscribe: d.inscribe[i],
+        trulioo: d.trulioo[i],
+      })).filter(r => r.bretton + r.inscribe + r.trulioo > 0);
+    },
+
+    init() {
+      this.$nextTick(() => {
+        this.renderSpendChart();
+        this.renderPieChart();
+      });
+    },
+
+    renderSpendChart() {
+      const el = document.getElementById('spendChart');
+      if (!el) return;
+      if (!this.spendChart) {
+        this.spendChart = echarts.init(el, 'dark');
+      }
+      const d = this.spendData[this.selectedYear];
+      const colors = { Bretton: '#6366f1', Inscribe: '#34d399', Trulioo: '#f59e0b' };
+      const vendors = { Bretton: d.bretton, Inscribe: d.inscribe, Trulioo: d.trulioo };
+
+      const series = Object.entries(vendors)
+        .filter(([name]) => this.selectedVendors.includes(name))
+        .map(([name, data]) => ({
+          name,
+          type: 'line',
+          smooth: true,
+          symbol: 'circle',
+          symbolSize: 6,
+          data: data.filter(v => v > 0),
+          lineStyle: { color: colors[name], width: 2 },
+          itemStyle: { color: colors[name] },
+          areaStyle: { color: colors[name], opacity: 0.08 },
+        }));
+
+      const months = d.months.slice(0, d.bretton.filter(v => v > 0).length);
+
+      this.spendChart.setOption({
+        backgroundColor: 'transparent',
+        grid: { left: 60, right: 20, top: 20, bottom: 40 },
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: '#1a1d27',
+          borderColor: '#3b4278',
+          textStyle: { color: '#e2e8f0', fontSize: 12 },
+          formatter: params => {
+            let out = `<b>${params[0].name}</b><br/>`;
+            params.forEach(p => {
+              out += `<span style="color:${p.color}">●</span> ${p.seriesName}: <b>$${p.value.toLocaleString()}</b><br/>`;
+            });
+            return out;
+          },
+        },
+        legend: {
+          show: false,
+        },
+        xAxis: {
+          type: 'category',
+          data: months,
+          axisLine: { lineStyle: { color: '#2d3148' } },
+          axisLabel: { color: '#64748b', fontSize: 11 },
+          splitLine: { show: false },
+        },
+        yAxis: {
+          type: 'value',
+          axisLine: { show: false },
+          axisLabel: {
+            color: '#64748b',
+            fontSize: 11,
+            formatter: v => '$' + (v >= 1000 ? (v/1000).toFixed(0)+'k' : v),
+          },
+          splitLine: { lineStyle: { color: '#2d3148', type: 'dashed' } },
+        },
+        series,
+      }, true);
+    },
+
+    renderPieChart() {
+      const el = document.getElementById('pieChart');
+      if (!el) return;
+      if (!this.pieChart) {
+        this.pieChart = echarts.init(el, 'dark');
+      }
+      const d = this.spendData[this.selectedYear];
+      const sum = arr => arr.reduce((a, b) => a + b, 0);
+      const data = [
+        { name: 'Bretton',  value: sum(d.bretton),  itemStyle: { color: '#6366f1' } },
+        { name: 'Inscribe', value: sum(d.inscribe), itemStyle: { color: '#34d399' } },
+        { name: 'Trulioo',  value: sum(d.trulioo),  itemStyle: { color: '#f59e0b' } },
+      ].filter(d => d.value > 0);
+
+      this.pieChart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          backgroundColor: '#1a1d27',
+          borderColor: '#3b4278',
+          textStyle: { color: '#e2e8f0', fontSize: 12 },
+          formatter: p => `${p.name}<br/><b>$${p.value.toLocaleString()}</b> (${p.percent}%)`,
+        },
+        legend: {
+          bottom: 0,
+          textStyle: { color: '#94a3b8', fontSize: 11 },
+        },
+        series: [{
+          type: 'pie',
+          radius: ['45%', '72%'],
+          center: ['50%', '45%'],
+          data,
+          label: {
+            color: '#94a3b8',
+            fontSize: 11,
+            formatter: '{b}\n{d}%',
+          },
+          emphasis: {
+            itemStyle: { shadowBlur: 10, shadowColor: 'rgba(99,102,241,0.3)' },
+          },
+        }],
+      }, true);
+    },
+
+    toggleVendor(vendor) {
+      if (this.selectedVendors.includes(vendor)) {
+        if (this.selectedVendors.length === 1) return; // keep at least one
+        this.selectedVendors = this.selectedVendors.filter(v => v !== vendor);
+      } else {
+        this.selectedVendors.push(vendor);
+      }
+      this.renderSpendChart();
+    },
+
+    updateCharts() {
+      this.$nextTick(() => {
+        this.renderSpendChart();
+        this.renderPieChart();
+      });
+    },
+  };
+}
+</script>
+</body>
+</html>
